@@ -1,59 +1,142 @@
 import java.util.Random;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 
 public class Main {
-    private static final AtomicInteger countLength3 = new AtomicInteger(0);
-    private static final AtomicInteger countLength4 = new AtomicInteger(0);
-    private static final AtomicInteger countLength5 = new AtomicInteger(0);
+    private static final BlockingQueue<String> queueA = new ArrayBlockingQueue<>(100);
+    private static final BlockingQueue<String> queueB = new ArrayBlockingQueue<>(100);
+    private static final BlockingQueue<String> queueC = new ArrayBlockingQueue<>(100);
 
-    public static void main(String[] args) throws InterruptedException {
-        Random random = new Random();
+    private static final String POISON_PILL = "POISON_PILL";
 
-        String[] texts = new String[100_000];
+    private static volatile String maxAText = "";
+    private static volatile String maxBText = "";
+    private static volatile String maxCText = "";
+    private static volatile int maxACount = 0;
+    private static volatile int maxBCount = 0;
+    private static volatile int maxCCount = 0;
 
-        for (int i = 0; i < texts.length; i++) {
-            texts[i] = generateText("abc", 3 + random.nextInt(3));
+    public static void main(String[] args) {
+        Thread generatorThread = new Thread(() -> {
+            for (int i = 0; i < 10000; i++) {
+                String text = generateText("abc", 100000);
+                try {
+                    queueA.put(text);
+                    queueB.put(text);
+                    queueC.put(text);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+
+            sendPoisonPill();
+        });
+
+        // Анализатор для символа 'a'
+        Thread analyzerA = new Thread(() -> {
+            while (true) {
+                try {
+                    String text = queueA.take();
+                    if (text.equals(POISON_PILL)) break;
+
+                    int count = countChar(text, 'a');
+                    if (count > maxACount) {
+                        maxACount = count;
+                        maxAText = text;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            System.out.println("Анализатор 'a' завершил работу");
+        });
+
+        // Анализатор для символа 'b'
+        Thread analyzerB = new Thread(() -> {
+            while (true) {
+                try {
+                    String text = queueB.take();
+                    if (text.equals(POISON_PILL)) break;
+
+                    int count = countChar(text, 'b');
+                    if (count > maxBCount) {
+                        maxBCount = count;
+                        maxBText = text;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            System.out.println("Анализатор 'b' завершил работу");
+        });
+
+        // Анализатор для символа 'c'
+        Thread analyzerC = new Thread(() -> {
+            while (true) {
+                try {
+                    String text = queueC.take();
+                    if (text.equals(POISON_PILL)) break;
+
+                    int count = countChar(text, 'c');
+                    if (count > maxCCount) {
+                        maxCCount = count;
+                        maxCText = text;
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            System.out.println("Анализатор 'c' завершил работу");
+        });
+
+        // Запускаем все потоки
+        generatorThread.start();
+        analyzerA.start();
+        analyzerB.start();
+        analyzerC.start();
+
+        // Ждём завершения всех потоков
+        try {
+            generatorThread.join();
+            analyzerA.join();
+            analyzerB.join();
+            analyzerC.join();
+        } catch (InterruptedException e) {
+            e.printStackTrace();
         }
 
-        // Поток для проверки палиндромов
-        Thread palindromeThread = new Thread(() -> {
-            for (String text : texts) {
-                if (isPalindrome(text)) {
-                    incrementCounter(text.length());
-                }
+        // Выводим результаты
+        System.out.println("\n=== РЕЗУЛЬТАТЫ АНАЛИЗА ===");
+        System.out.println("Максимальное количество 'a': " + maxACount);
+        System.out.println("Текст с максимальным 'a': " + maxAText.substring(0, Math.min(100, maxAText.length())) + "...");
+        System.out.println("Максимальное количество 'b': " + maxBCount);
+        System.out.println("Текст с максимальным 'b': " + maxBText.substring(0, Math.min(100, maxBText.length())) + "...");
+        System.out.println("Максимальное количество 'c': " + maxCCount);
+        System.out.println("Текст с максимальным 'c': " + maxCText.substring(0, Math.min(100, maxCText.length())) + "...");
+    }
+
+    private static void sendPoisonPill() {
+        try {
+            queueA.put(POISON_PILL);
+            queueB.put(POISON_PILL);
+            queueC.put(POISON_PILL);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static int countChar(String text, char target) {
+        int count = 0;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == target) {
+                count++;
             }
-        });
-
-        // Поток для проверки одинаковых букв
-        Thread sameLetterThread = new Thread(() -> {
-            for (String text : texts) {
-                if (isSameLetter(text)) {
-                    incrementCounter(text.length());
-                }
-            }
-        });
-
-        // Поток для проверки возрастания букв
-        Thread ascendingThread = new Thread(() -> {
-            for (String text : texts) {
-                if (isAscending(text)) {
-                    incrementCounter(text.length());
-                }
-            }
-        });
-
-        palindromeThread.start();
-        sameLetterThread.start();
-        ascendingThread.start();
-
-        palindromeThread.join();
-        sameLetterThread.join();
-        ascendingThread.join();
-
-        System.out.println("Красивых слов с длиной 3: " + countLength3.get() + " шт");
-        System.out.println("Красивых слов с длиной 4: " + countLength4.get() + " шт");
-        System.out.println("Красивых слов с длиной 5: " + countLength5.get() + " шт");
-
+        }
+        return count;
     }
 
     public static String generateText(String letters, int length) {
@@ -63,33 +146,5 @@ public class Main {
             text.append(letters.charAt(random.nextInt(letters.length())));
         }
         return text.toString();
-    }
-
-    private static void incrementCounter(int length) {
-        switch (length) {
-            case 3 -> countLength3.incrementAndGet();
-            case 4 -> countLength4.incrementAndGet();
-            case 5 -> countLength5.incrementAndGet();
-        }
-    }
-
-    private static boolean isPalindrome(String s) {
-        return s.contentEquals(new StringBuilder(s).reverse());
-    }
-
-    private static boolean isSameLetter(String s) {
-        if (s.isEmpty()) return false;
-        char first = s.charAt(0);
-        for (int i = 1; i < s.length(); i++) {
-            if (s.charAt(i) != first) return false;
-        }
-        return true;
-    }
-
-    private static boolean isAscending(String s) {
-        for (int i = 1; i < s.length(); i++) {
-            if (s.charAt(i) < s.charAt(i - 1)) return false;
-        }
-        return true;
     }
 }
